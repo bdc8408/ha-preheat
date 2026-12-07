@@ -129,7 +129,8 @@ from .const import (
     STARTUP_GRACE_SEC,
     WINDOW_OPEN_GRADIENT,
     WINDOW_OPEN_TIME,
-    WINDOW_COOLDOWN_MIN
+    WINDOW_COOLDOWN_MIN,
+    BLOCKED_PREHEAT_GRACE_MIN
 )
 
 from .planner import PreheatPlanner
@@ -402,6 +403,9 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
         self._window_open_detected: bool = False
         self._external_inhibit: bool = False # Init to prevent AttributeError
         self._window_cooldown_counter: int = 0
+        # Arrival whose preheat was suppressed by a temporary block;
+        # retained briefly so clearing the block can still late-start.
+        self._blocked_preheat_event: datetime | None = None
         
         # V2.9.1: Fix Zero Duration Glitch
         self._last_predicted_duration: float = 0.0
@@ -453,6 +457,20 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
     @property
     def window_open_detected(self) -> bool:
         return self._window_open_detected
+
+    def _retained_blocked_event(
+        self, now: datetime, is_occupied: bool
+    ) -> datetime | None:
+        """Blocked arrival still eligible for a late preheat start."""
+        event = self._blocked_preheat_event
+        if event is None:
+            return None
+        if is_occupied or now > event + timedelta(
+            minutes=BLOCKED_PREHEAT_GRACE_MIN
+        ):
+            self._blocked_preheat_event = None
+            return None
+        return event
 
     def _ha_temperature_unit(self) -> str | None:
         """Home Assistant's configured temperature unit, if determinable."""
@@ -1770,7 +1788,21 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
         else:
             next_event = zone_next_event
             next_event_source = "zone" if zone_next_event is not None else "none"
-            
+
+        # Fork (v2.14.5): if a temporary block suppressed this arrival
+        # and the prediction has since rolled past it, retain the event
+        # briefly. Without this, clearing the block at/after the
+        # predicted arrival leaves no next event and no late start.
+        if next_event is None:
+            retained = self._retained_blocked_event(now, is_occupied)
+            if retained is not None:
+                next_event = retained
+                next_event_source = "house"
+                house_next_event = retained
+                house_conf = max(house_conf, 0.7)
+                house_source = "learned_fallback"
+                has_house_fallback = True
+
         outdoor_temp = await self._get_outdoor_temp_current()
         self._update_outdoor_availability_issue(now)
         target_setpoint = await self._get_target_setpoint()
@@ -2147,6 +2179,8 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
 
             if blocked_reasons:
                 blocked = True
+                if "window_open" in blocked_reasons and ctx["next_event"]:
+                    self._blocked_preheat_event = ctx["next_event"]
 
         if normal_start_triggered:
             is_optimal_stop_suppressing = is_optimal_stop_active and self._get_conf(CONF_ENABLE_OPTIMAL_STOP, False)
@@ -2371,6 +2405,7 @@ class PreheatingCoordinator(DataUpdateCoordinator[PreheatData]):
         self._track_target_reached(ctx["operative_temp"], ctx["target_setpoint"])
         if dec["should_start"]:
              if dec["frost_override"]: _LOGGER.info("Frost Protection Active")
+             self._blocked_preheat_event = None
              await self._start_preheat(ctx["operative_temp"])
         else:
              # If currently active, we might need to stop

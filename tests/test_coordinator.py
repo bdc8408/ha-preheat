@@ -107,9 +107,15 @@ class TestCoordinatorWindowLogic(unittest.TestCase):
         coord._track_temperature_gradient(19.9, now)
         self.assertFalse(coord.window_open_detected)
         
-        # 4. FAST DROP (-0.6K in 5 mins) -> DETECT!
+        # 4. One whole-degree Fahrenheit step (-0.56K) is quantization,
+        # not an open window.
         now += timedelta(minutes=5)
-        coord._track_temperature_gradient(19.3, now) 
+        coord._track_temperature_gradient(19.34, now)
+        self.assertFalse(coord.window_open_detected)
+
+        # 5. FAST DROP (-0.9K in 5 mins) -> DETECT!
+        now += timedelta(minutes=5)
+        coord._track_temperature_gradient(18.44, now)
         self.assertTrue(coord.window_open_detected)
         self.assertEqual(coord._window_cooldown_counter, 30)
         
@@ -123,6 +129,39 @@ class TestCoordinatorWindowLogic(unittest.TestCase):
         now += timedelta(minutes=25)
         coord._track_temperature_gradient(19.5, now)
         self.assertFalse(coord.window_open_detected)
+
+    def test_blocked_arrival_retained_for_late_start(self):
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "test"
+        entry.options = {}
+        entry.data = {}
+        with patch("custom_components.preheat.coordinator.PreheatingCoordinator._setup_listeners"), \
+             patch("custom_components.preheat.coordinator.PreheatingCoordinator.async_load_data"):
+             coord = PreheatingCoordinator(hass, entry)
+
+        arrival = datetime(2026, 12, 7, 15, 30, tzinfo=timezone.utc)
+        coord._blocked_preheat_event = arrival
+        self.assertEqual(
+            coord._retained_blocked_event(arrival, is_occupied=False),
+            arrival,
+        )
+        self.assertEqual(
+            coord._retained_blocked_event(
+                arrival + timedelta(minutes=45), is_occupied=False
+            ),
+            arrival,
+        )
+        self.assertIsNone(
+            coord._retained_blocked_event(
+                arrival + timedelta(minutes=46), is_occupied=False
+            )
+        )
+
+        coord._blocked_preheat_event = arrival
+        self.assertIsNone(
+            coord._retained_blocked_event(arrival, is_occupied=True)
+        )
 
 class TestCoordinatorArbitration(unittest.TestCase):
     """Test v2.7 Arbitration & Trace Logic."""
