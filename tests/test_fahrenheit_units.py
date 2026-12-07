@@ -361,10 +361,10 @@ class TestCoordinatorFahrenheit(unittest.IsolatedAsyncioTestCase):
 
     async def test_gradient_not_skewed_by_fahrenheit(self):
         """A 0.7°F dip is a ~0.39°C dip, not 0.7°C. The window-open
-        threshold is -0.4K in 5 min, so the fixed code must NOT flag it —
+        threshold is -0.8K in 5 min, so the fixed code must NOT flag it —
         upstream's unit-blind read saw -0.7K and falsely tripped window
-        detection. (A 1°F dip is -0.56K, which legitimately exceeds the
-        threshold even when converted, so it does not discriminate.)"""
+        detection. A whole-degree 1°F step is -0.56K and likewise stays
+        below the quantization-aware threshold."""
         states = {
             "climate.test": _climate_state(
                 temperature=71, current_temperature=72, min_temp=45, max_temp=92

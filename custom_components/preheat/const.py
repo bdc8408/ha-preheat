@@ -2,7 +2,7 @@
 from typing import Final
 
 DOMAIN: Final = "preheat"
-VERSION = "2.14.4-fork.1"
+VERSION = "2.14.5-fork.1"
 
 # --- Heating Profiles (V3) ---
 CONF_HEATING_PROFILE: Final = "heating_profile"
@@ -286,9 +286,15 @@ DIAG_STALE_SENSOR_SEC: Final = 21600 # 6 hours
 DIAG_MAX_VALVE_POS: Final = 95.0
 FROST_PROTECTION_TEMP: Final = 5.0
 FROST_HYSTERESIS: Final = 0.5
-WINDOW_OPEN_GRADIENT: Final = -0.4 # K
+# Fork (v2.14.5): a whole-degree Fahrenheit thermostat quantizes to
+# 0.56K steps, so the upstream -0.4K threshold false-trips on ordinary
+# 65/64F toggling. Require more than one Fahrenheit step.
+WINDOW_OPEN_GRADIENT: Final = -0.8 # K
 WINDOW_OPEN_TIME: Final = 4.5 # Minutes
 WINDOW_COOLDOWN_MIN: Final = 30
+# If a temporary block clears just after the predicted arrival, still
+# allow a late start while the house remains empty.
+BLOCKED_PREHEAT_GRACE_MIN: Final = 45
 STARTUP_GRACE_SEC: Final = 1800
 LEARNING_STALL_EXPIRY_SEC: Final = 1209600  # 14 days
 
